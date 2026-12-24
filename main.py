@@ -49,7 +49,7 @@ GUSHCHIN_EXPORT_PATH = os.environ.get(
 # for compatibility but is not used as a pre-filter for group messages.
 GROUP_REPLY_PROBABILITY = float(os.environ.get("GROUP_REPLY_PROBABILITY", "0.18"))
 PRIVATE_REPLY_PROBABILITY = float(os.environ.get("PRIVATE_REPLY_PROBABILITY", "0.45"))
-GROUP_COOLDOWN_SECONDS = int(os.environ.get("GROUP_COOLDOWN_SECONDS", "60"))
+GROUP_COOLDOWN_SECONDS = int(os.environ.get("GROUP_COOLDOWN_SECONDS", "8"))
 PRIVATE_COOLDOWN_SECONDS = int(os.environ.get("PRIVATE_COOLDOWN_SECONDS", "20"))
 
 CONTEXT_SIZE = int(os.environ.get("CONTEXT_SIZE", "28"))
