@@ -26,8 +26,8 @@ load_dotenv()
 # Configuration
 # -----------------------------------------------------------------------------
 
-TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+TELEGRAM_BOT_TOKEN = os.environ.get("9186685498:AAGBddxhCOuOabFEoZ-F9ShCO-lUN_CuEN0", "").strip()
+GEMINI_API_KEY = os.environ.get("AQ.Ab8RN6KqjCMUxs-ktiASFeSOGaKNgfBj-hluSWuVMnZKdaW0eA", "").strip()
 PORT = int(os.environ.get("PORT", "10000"))
 
 # Keep the model configurable. The default matches the model from the original bot.
