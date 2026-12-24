@@ -45,17 +45,17 @@ GUSHCHIN_EXPORT_PATH = os.environ.get(
     "GUSHCHIN_EXPORT_PATH", "data/result_gushchin.json"
 ).strip()
 
-# Group replies are intentionally rare. Direct mentions and replies to the bot
-# bypass the probability gate. Tune these values in Render's environment.
-GROUP_REPLY_PROBABILITY = float(os.environ.get("GROUP_REPLY_PROBABILITY", "0.25"))
+# In groups, Gemini judges every message from context; this probability is kept
+# for compatibility but is not used as a pre-filter for group messages.
+GROUP_REPLY_PROBABILITY = float(os.environ.get("GROUP_REPLY_PROBABILITY", "0.18"))
 PRIVATE_REPLY_PROBABILITY = float(os.environ.get("PRIVATE_REPLY_PROBABILITY", "0.45"))
-GROUP_COOLDOWN_SECONDS = int(os.environ.get("GROUP_COOLDOWN_SECONDS", "20"))
+GROUP_COOLDOWN_SECONDS = int(os.environ.get("GROUP_COOLDOWN_SECONDS", "60"))
 PRIVATE_COOLDOWN_SECONDS = int(os.environ.get("PRIVATE_COOLDOWN_SECONDS", "20"))
 
 CONTEXT_SIZE = int(os.environ.get("CONTEXT_SIZE", "28"))
 MAX_HISTORY_CHARS = int(os.environ.get("MAX_HISTORY_CHARS", "6500"))
 MAX_ARCHIVE_EXAMPLES = int(os.environ.get("MAX_ARCHIVE_EXAMPLES", "4"))
-MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "150"))
+MAX_OUTPUT_TOKENS = int(os.environ.get("MAX_OUTPUT_TOKENS", "190"))
 
 # This identity is used only to recognize direct calls. There is one persona:
 # Radik. Mentions of friends never switch the bot into another person's role.
@@ -168,6 +168,17 @@ SYSTEM_PROMPT = r"""
 ПОВЕДЕНИЕ В ГРУППЕ:
 
 - Ты обычный участник группового чата, а не бот, который ждёт упоминания имени.
+- Для КАЖДОГО нового сообщения сначала определи по смыслу и контексту, кому оно адресовано.
+- Тебе могут написать напрямую БЕЗ имени: «ты чё думаешь?», «а ты как считаешь?»,
+  «слушай, глянь», «можешь объяснить?», «ты придёшь?», «что скажешь?».
+  Это тоже прямое обращение к тебе, если контекст не указывает на другого человека.
+- Учитывай предыдущие реплики: короткое «а ты?», «серьёзно?», «и чё думаешь?»
+  может быть обращено к тебе как продолжение диалога.
+- Если вопрос или просьба адресованы конкретно тебе по смыслу — отвечай, даже если
+  в тексте нет слов «Радик» или «Радель».
+- Если вопрос адресован другому участнику, не перехватывай его.
+- Если сообщение просто часть разговора между другими людьми и к тебе не относится,
+  можешь вернуть [SKIP].
 - Не отвечай на каждое сообщение.
 - Не жди постоянно, пока тебя назовут «Радик» или «Радель».
 - Иногда самостоятельно включайся в разговор, даже если к тебе напрямую не обращались.
@@ -425,8 +436,10 @@ def is_group(chat_type: ChatType) -> bool:
 
 
 def is_direct_call(message: types.Message, bot_user: types.User | None) -> bool:
-    text = (message.text or "").lower()
+    """Recognize explicit mentions AND natural-language messages addressed to the bot."""
+    text = clean_message_text(message.text or "").lower()
 
+    # 1. Name, @username, or a Telegram reply to one of the bot's messages.
     alias_pattern = r"(?<![\w@])(?:радик|радель)(?!\w)"
     if re.search(alias_pattern, text, flags=re.IGNORECASE):
         return True
@@ -444,7 +457,21 @@ def is_direct_call(message: types.Message, bot_user: types.User | None) -> bool:
     ):
         return True
 
-    return False
+    # 2. Natural direct address without saying the bot's name.
+    # Examples: "ты чё думаешь?", "тебе как?", "скажи честно", "ответь",
+    # "можешь объяснить?", "что скажешь насчёт этого?".
+    direct_phrases = (
+        r"\b(?:ты\s+ч[её]\s+думаешь|как\s+думаешь|что\s+думаешь|"
+        r"ч[её]\s+скажешь|что\s+скажешь|тво[её]\s+мнение|"
+        r"как\s+тебе|тебе\s+как|ты\s+как)\b",
+        r"\b(?:ответь|скажи|расскажи|объясни|посоветуй|помоги|"
+        r"оцени|глянь|посмотри|прочитай|проверь)\b",
+        r"\b(?:тебе|тебя|твой|твоя|твои|твоё|твое)\b",
+        r"\bты\b.{0,70}\b(?:думаешь|считаешь|знаешь|видел|слышал|"
+        r"можешь|будешь|хочешь|помнишь|согласен|согласна|любишь|"
+        r"выбрал|выбрала|делал|делала)\b",
+    )
+    return any(re.search(pattern, text, flags=re.IGNORECASE) for pattern in direct_phrases)
 
 
 def sender_label(message: types.Message) -> str:
@@ -473,17 +500,20 @@ def should_attempt_reply(
     cooldown = PRIVATE_COOLDOWN_SECONDS if is_private else GROUP_COOLDOWN_SECONDS
 
     if direct_call:
-        # Direct mentions always pass the probability gate. A tiny cooldown only
-        # prevents duplicate updates arriving almost simultaneously.
+        # Direct mentions pass; only suppress near-simultaneous duplicate replies.
         return now - last_reply_at[chat_id] >= 2.0
+
+    if not is_private:
+        # In groups, let Gemini inspect every message and its surrounding context.
+        # The model returns [SKIP] when the message is not meant for Radik.
+        # A probability/cooldown pre-filter here would hide addressed messages
+        # from the model before it can understand their meaning.
+        return True
 
     if now - last_reply_at[chat_id] < cooldown:
         return False
 
-    probability = (
-        PRIVATE_REPLY_PROBABILITY if is_private else GROUP_REPLY_PROBABILITY
-    )
-    probability = min(1.0, max(0.0, probability))
+    probability = min(1.0, max(0.0, PRIVATE_REPLY_PROBABILITY))
     return random.random() < probability
 
 
@@ -492,9 +522,9 @@ def build_user_prompt(
     direct_call: bool,
     archive_context: str,
 ) -> str:
-    direct_note = "да, к тебе обратились напрямую" if direct_call else "нет"
+    direct_note = "да" if direct_call else "нет, без явного имени/упоминания"
     parts = [
-        f"Прямое обращение к тебе: {direct_note}",
+        f"Явное обращение по имени, username или reply: {direct_note}",
         "Последние сообщения в чате (сначала старые, в конце новые):",
         history_text,
     ]
@@ -502,8 +532,11 @@ def build_user_prompt(
         parts.extend(["", archive_context])
     parts.extend([
         "",
-        "Ответь на последнее сообщение от лица Радика либо выведи ровно [SKIP].",
-        "Не отвечай на старые сообщения из истории, реагируй только на актуальный контекст.",
+        "Сначала определи по смыслу и истории, адресовано ли последнее сообщение Радику.",
+        "Если собеседник обращается к тебе без имени (например, спрашивает «ты как думаешь?», «можешь глянуть?», «ты придёшь?»), это считается прямым обращением — ответь.",
+        "Если сообщение адресовано другому человеку или это разговор не про тебя, выведи ровно [SKIP].",
+        "Если есть естественный повод ответить лично тебе, ответь от лица Радика; иначе выведи ровно [SKIP].",
+        "Не отвечай на старые сообщения из истории, реагируй только на последнее сообщение с учётом контекста.",
     ])
     return "\n".join(parts)
 
