@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: radik-telegram-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GROUP_REPLY_PROBABILITY
+        value: "0.06"
+      - key: PRIVATE_REPLY_PROBABILITY
+        value: "0.45"
+      - key: ARCHIVE_AUTHOR_ID
+        value: user842573477
